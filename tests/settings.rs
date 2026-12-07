@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use app::prelude::*;
+use config::mxconfig::host::Roots;
+use config::mxconfig::{Source, Table};
 use config::prelude::*;
 use mxbrightnessd::events::{SaveState, Settings, SettingsApplied, SettingsLoaded};
 use mxbrightnessd::model::Curve;
 use mxbrightnessd::settings::SettingsModule;
-use mxconfig::host::Roots;
-use mxconfig::{Source, Table};
 use ring::prelude::*;
 use tempfile::TempDir;
 
@@ -17,11 +17,20 @@ const DELAY: Duration = Duration::from_millis(50);
 
 /// A source over its own roots in a tempdir: no env, so tests run in parallel.
 fn source(dir: &TempDir) -> Source {
-    Source::with_roots(Roots::under(dir.path()))
+    let base = dir.path();
+    Source::with_roots(Roots {
+        schema_dirs: vec![base.join("schemas")],
+        vendor_dir: Some(base.join("vendor")),
+        admin_dir: Some(base.join("admin")),
+        user_dir: Some(base.join("user")),
+        lock_dir: Some(base.join("run")),
+        manifest_dir: Some(base.join("manifests")),
+        serving: None,
+    })
 }
 
 fn user_file(dir: &TempDir) -> PathBuf {
-    dir.path().join("user/mxbrightnessd/config.toml")
+    dir.path().join("user/mechanix/brightness/config.toml")
 }
 
 fn write_user(dir: &TempDir, text: &str) {

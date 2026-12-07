@@ -1,6 +1,6 @@
 namespace = "org.mechanix.brightness"
 version = 1
-dir = "mxbrightnessd"
+dir = "mechanix/brightness"
 
 [groups.screen]
 label = "Screen"
