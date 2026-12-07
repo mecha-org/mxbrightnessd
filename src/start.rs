@@ -1,7 +1,7 @@
 //! Starting the daemon once its settings are in: they name the devices
 //! to use, so the backlight and the light sensor are found then, and the
 //! sensor and the core installed. Without a backlight the daemon has no
-//! purpose: it marks [`ExitStatus`] failed and stops.
+//! purpose: it stops with a failure.
 
 use std::path::PathBuf;
 
@@ -12,7 +12,6 @@ use crate::core::{CoreModule, Timing};
 use crate::devices::{Backlight, LightSensor};
 use crate::events::SettingsLoaded;
 use crate::sensor::SensorModule;
-use crate::service::ExitStatus;
 
 /// Starts the daemon on [`SettingsLoaded`]. Install after `RingModule`
 /// and `ServiceModule`.
@@ -47,8 +46,7 @@ fn on_loaded(app: &mut App, SettingsLoaded(settings): &SettingsLoaded) {
         Ok(backlight) => backlight,
         Err(error) => {
             eprintln!("mxbrightnessd: no backlight: {error}");
-            app.resource::<ExitStatus>().fail();
-            app.signal(Stop);
+            app.signal(Stop::Failure);
             return;
         }
     };

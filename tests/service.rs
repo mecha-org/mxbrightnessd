@@ -4,7 +4,7 @@ use app::prelude::*;
 use dbus::fake::{FakeBus, UNIQUE};
 use dbus::*;
 use mxbrightnessd::events::{Published, SetDimmed, UserSetAuto, UserSetBrightness};
-use mxbrightnessd::service::{ExitStatus, INTERFACE, NAME, PATH, ServiceModule};
+use mxbrightnessd::service::{INTERFACE, NAME, PATH, ServiceModule};
 use ring::prelude::*;
 
 const PROPS: &str = "org.freedesktop.DBus.Properties";
@@ -53,7 +53,7 @@ fn stopped(f: &FakeBus) -> bool {
 }
 
 fn failed(f: &FakeBus) -> bool {
-    f.app.resource::<ExitStatus>().failed()
+    f.app.resource::<Ring>().stopped() == Some(Stop::Failure)
 }
 
 /// Send a call to the service and return its answer.
@@ -183,27 +183,11 @@ fn name_request_error_stops() {
 }
 
 #[test]
-fn name_lost_stops() {
-    let mut f = fake();
-    assert!(!stopped(&f));
-    f.send(
-        Message::signal("/org/freedesktop/DBus", DAEMON, "NameLost")
-            .with_destination(UNIQUE)
-            .with_sender(DAEMON)
-            .with_body(&(NAME,)),
-    );
-    f.turn();
-    assert!(stopped(&f));
-    assert!(failed(&f));
-}
-
-#[test]
 fn bus_disconnect_stops() {
     let f = fake();
     let mut app = f.hang_up();
     Ring::turn(&mut app);
-    assert!(app.resource::<Ring>().is_stopped());
-    assert!(app.resource::<ExitStatus>().failed());
+    assert_eq!(app.resource::<Ring>().stopped(), Some(Stop::Failure));
 }
 
 #[test]

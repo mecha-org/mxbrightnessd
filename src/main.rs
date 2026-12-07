@@ -5,7 +5,7 @@ use app::prelude::*;
 use config::prelude::*;
 use dbus::prelude::*;
 use mxbrightnessd::core::Timing;
-use mxbrightnessd::service::{ExitStatus, ServiceModule};
+use mxbrightnessd::service::ServiceModule;
 use mxbrightnessd::settings::SettingsModule;
 use mxbrightnessd::start::StartModule;
 use ring::prelude::*;
@@ -26,11 +26,5 @@ fn main() -> ExitCode {
             root: "/".into(),
             timing: Timing::default(),
         });
-    let status = app.resource::<ExitStatus>().clone();
-    app.run();
-    if status.failed() {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    app.run()
 }

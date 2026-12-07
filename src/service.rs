@@ -6,13 +6,10 @@
 //!
 //! `Dim()` dims the screen for its caller until `Undim()`, or until it
 //! leaves the bus, so a session that dies dimmed doesn't leave it so.
-//! While any caller holds a dim, the core is dimmed ([`SetDimmed`]). Without
-//! the name the daemon has no purpose, so failing to own it, losing it,
-//! or losing the session bus stops the ring and marks [`ExitStatus`]
-//! failed.
-
-use std::cell::Cell;
-use std::rc::Rc;
+//! While any caller holds a dim, the core is dimmed ([`SetDimmed`]).
+//! Without the name the daemon has no purpose: it is asked for without
+//! queueing, and failing to own it, or losing the session bus, stops the
+//! daemon with a failure.
 
 use app::prelude::*;
 use dbus::prelude::*;
@@ -20,36 +17,22 @@ use ring::prelude::*;
 
 use crate::events::{Published, SetDimmed, UserSetAuto, UserSetBrightness};
 
+/// `RequestName`'s answer when the name is now ours.
+const PRIMARY_OWNER: u32 = 1;
+
 pub const NAME: &str = "org.mechanix.Brightness";
 pub const PATH: &str = "/org/mechanix/Brightness";
 pub const INTERFACE: &str = "org.mechanix.Brightness";
 
 const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
-/// `RequestName`'s reply when the name is now ours.
-const PRIMARY_OWNER: u32 = 1;
 
 /// Exports the interface and owns the name. Install after `DBusModule`
 /// with the session bus.
 pub struct ServiceModule;
 
-/// Whether the daemon stopped on an error. Clones share one flag, so
-/// `main` keeps a clone across `App::run` to pick its exit code.
-#[derive(Clone, Debug, Default)]
-pub struct ExitStatus(Rc<Cell<bool>>);
-impl Resource for ExitStatus {}
-
-impl ExitStatus {
-    pub fn fail(&self) {
-        self.0.set(true);
-    }
-
-    pub fn failed(&self) -> bool {
-        self.0.get()
-    }
-}
-
 struct Service {
     export: ExportId,
+    /// Asking for the name.
     request: CallId,
     /// The unique names holding a dim, each watched for leaving the bus:
     /// nothing wakes the daemon for other names.
@@ -68,36 +51,26 @@ impl Module for ServiceModule {
             .property("Dimmed", "b", Access::Read, Value::Bool(false))
             .method("Dim", "", "")
             .method("Undim", "", "");
-        let service = {
+        let (export, request) = {
             let mut dbus = app.resource_mut::<DBus>();
             let mut bus = dbus.session();
             let export = bus
                 .export(PATH, spec)
                 .expect("mxbrightnessd: export the brightness object");
-            let request = bus.request_name(NAME, NameFlags::DO_NOT_QUEUE);
-            Service {
-                export,
-                request,
-                dimmers: Vec::new(),
-            }
+            (export, bus.request_name(NAME, NameFlags::DO_NOT_QUEUE))
         };
-        app.insert_resource(service);
-        app.init_resource::<ExitStatus>()
-            .system(on_name_reply)
-            .system(on_name_lost)
+        app.insert_resource(Service {
+            export,
+            request,
+            dimmers: Vec::new(),
+        });
+        app.system(on_name_reply)
             .system(on_disconnected)
             .system(on_set)
             .system(on_call)
             .system(on_vanished)
             .system(on_published);
     }
-}
-
-/// Stop on an error, after logging `why`.
-fn give_up(app: &mut App, why: &str) {
-    eprintln!("mxbrightnessd: {why}");
-    app.resource::<ExitStatus>().fail();
-    app.signal(Stop);
 }
 
 fn on_name_reply(app: &mut App, e: &MethodReply) {
@@ -109,19 +82,15 @@ fn on_name_reply(app: &mut App, e: &MethodReply) {
         Err(_) => false,
     };
     if !owned {
-        give_up(app, &format!("could not own {NAME}"));
-    }
-}
-
-fn on_name_lost(app: &mut App, e: &NameLost) {
-    if e.bus == BusId::Session && e.name.as_str() == NAME {
-        give_up(app, &format!("lost {NAME}"));
+        eprintln!("mxbrightnessd: could not own {NAME}");
+        app.signal(Stop::Failure);
     }
 }
 
 fn on_disconnected(app: &mut App, e: &BusDisconnected) {
     if e.bus == BusId::Session {
-        give_up(app, "session bus disconnected");
+        eprintln!("mxbrightnessd: the session bus went away");
+        app.signal(Stop::Failure);
     }
 }
 
