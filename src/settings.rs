@@ -88,6 +88,7 @@ fn read(config: &Brightness) -> Settings {
         offset: finite(OFFSET, screen.offset(), d.offset),
         manual: finite(MANUAL, screen.manual(), d.manual),
         minimum: finite("screen.minimum", screen.minimum(), d.minimum),
+        dim_ratio: finite("screen.dim_ratio", screen.dim_ratio(), d.dim_ratio),
         gamma: finite("screen.gamma", screen.gamma(), d.gamma),
         curve: curve(config),
         backlight: device.backlight(),

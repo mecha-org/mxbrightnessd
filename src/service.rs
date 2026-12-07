@@ -2,7 +2,11 @@
 //!
 //! Properties mirror [`Published`]; a peer's `Set` on `Brightness` or
 //! `Auto` becomes [`UserSetBrightness`] or [`UserSetAuto`] and is not
-//! stored here: the property changes when the core publishes. Without
+//! stored here: the property changes when the core publishes.
+//!
+//! `Dim()` dims the screen for its caller until `Undim()`, or until it
+//! leaves the bus, so a session that dies dimmed doesn't leave it so.
+//! While any caller holds a dim, the core is dimmed ([`SetDimmed`]). Without
 //! the name the daemon has no purpose, so failing to own it, losing it,
 //! or losing the session bus stops the ring and marks [`ExitStatus`]
 //! failed.
@@ -14,7 +18,7 @@ use app::prelude::*;
 use dbus::prelude::*;
 use ring::prelude::*;
 
-use crate::events::{Published, UserSetAuto, UserSetBrightness};
+use crate::events::{Published, SetDimmed, UserSetAuto, UserSetBrightness};
 
 pub const NAME: &str = "org.mechanix.Brightness";
 pub const PATH: &str = "/org/mechanix/Brightness";
@@ -47,6 +51,9 @@ impl ExitStatus {
 struct Service {
     export: ExportId,
     request: CallId,
+    /// The unique names holding a dim, each watched for leaving the bus:
+    /// nothing wakes the daemon for other names.
+    dimmers: Vec<(String, OwnerWatch)>,
 }
 impl Resource for Service {}
 
@@ -57,7 +64,10 @@ impl Module for ServiceModule {
             .property("Auto", "b", Access::ReadWrite, Value::Bool(true))
             .property("Minimum", "d", Access::Read, Value::F64(0.05))
             .property("AmbientLux", "d", Access::Read, Value::F64(0.0))
-            .property("AutoAvailable", "b", Access::Read, Value::Bool(false));
+            .property("AutoAvailable", "b", Access::Read, Value::Bool(false))
+            .property("Dimmed", "b", Access::Read, Value::Bool(false))
+            .method("Dim", "", "")
+            .method("Undim", "", "");
         let service = {
             let mut dbus = app.resource_mut::<DBus>();
             let mut bus = dbus.session();
@@ -65,7 +75,11 @@ impl Module for ServiceModule {
                 .export(PATH, spec)
                 .expect("mxbrightnessd: export the brightness object");
             let request = bus.request_name(NAME, NameFlags::DO_NOT_QUEUE);
-            Service { export, request }
+            Service {
+                export,
+                request,
+                dimmers: Vec::new(),
+            }
         };
         app.insert_resource(service);
         app.init_resource::<ExitStatus>()
@@ -73,6 +87,8 @@ impl Module for ServiceModule {
             .system(on_name_lost)
             .system(on_disconnected)
             .system(on_set)
+            .system(on_call)
+            .system(on_vanished)
             .system(on_published);
     }
 }
@@ -136,6 +152,69 @@ fn on_set(app: &mut App, e: &PropertySetRequested) {
     }
 }
 
+/// `Dim` and `Undim`, held by the caller's unique name.
+fn on_call(app: &mut App, e: &MethodCallReceived) {
+    if e.export != app.resource::<Service>().export {
+        return;
+    }
+    let dim = match e.call.member().as_str() {
+        "Dim" => true,
+        "Undim" => false,
+        _ => return,
+    };
+    let owner = e
+        .call
+        .sender()
+        .map(|s| s.as_str().to_owned())
+        .unwrap_or_default();
+    app.resource_mut::<DBus>().reply(&e.call, &());
+    let held = app
+        .resource::<Service>()
+        .dimmers
+        .iter()
+        .any(|(d, _)| *d == owner);
+    match (dim, held) {
+        (true, false) => {
+            let Ok(name) = BusName::new(&owner) else {
+                return;
+            };
+            // A caller gone before the watch is in place is said gone at
+            // once, and its dim goes.
+            let watch = app.resource_mut::<DBus>().session().watch_owner(name);
+            app.resource_mut::<Service>().dimmers.push((owner, watch));
+            if app.resource::<Service>().dimmers.len() == 1 {
+                app.signal(SetDimmed(true));
+            }
+        }
+        (false, true) => release(app, |(d, _)| *d == owner),
+        // A repeat.
+        _ => {}
+    }
+}
+
+/// A caller left the bus: its dim goes with it.
+fn on_vanished(app: &mut App, e: &OwnerChanged) {
+    if e.owner.is_none() {
+        release(app, |(_, watch)| *watch == e.watch);
+    }
+}
+
+/// Drop the dims `which` picks, and undim if none is left.
+fn release(app: &mut App, which: impl Fn(&(String, OwnerWatch)) -> bool) {
+    let (mut service, mut dbus) = app.query::<(ResMut<Service>, ResMut<DBus>)>();
+    let before = service.dimmers.len();
+    service.dimmers.retain(|d| {
+        let go = which(d);
+        if go {
+            dbus.session().unwatch_owner(d.1);
+        }
+        !go
+    });
+    if service.dimmers.is_empty() && before > 0 {
+        app.signal(SetDimmed(false));
+    }
+}
+
 fn on_published(app: &mut App, e: &Published) {
     let export = app.resource::<Service>().export;
     let values = [
@@ -144,6 +223,7 @@ fn on_published(app: &mut App, e: &Published) {
         ("Minimum", Value::F64(e.minimum)),
         ("AmbientLux", Value::F64(e.ambient_lux.unwrap_or(0.0))),
         ("AutoAvailable", Value::Bool(e.auto_available)),
+        ("Dimmed", Value::Bool(e.dimmed)),
     ];
     let mut dbus = app.resource_mut::<DBus>();
     let mut bus = dbus.session();

@@ -8,7 +8,8 @@ use fake_sys::FakeSys;
 use mxbrightnessd::core::{CoreModule, Timing};
 use mxbrightnessd::devices::{Backlight, LightSensor};
 use mxbrightnessd::events::{
-    LuxRead, Published, SaveState, Settings, SettingsApplied, UserSetAuto, UserSetBrightness,
+    LuxRead, Published, SaveState, SetDimmed, Settings, SettingsApplied, UserSetAuto,
+    UserSetBrightness,
 };
 use mxbrightnessd::model::{from_raw, to_raw};
 use mxbrightnessd::sensor::SensorModule;
@@ -287,6 +288,62 @@ fn no_sensor_is_manual_and_unavailable() {
     send(&mut app, UserSetBrightness(0.7));
     settle_at(&mut app, &fake, raw(0.7));
     assert_eq!(last_published(&app).brightness, 0.7);
+}
+
+#[test]
+fn dimming_lowers_the_backlight_but_not_the_level() {
+    let fake = fake(128, None);
+    let mut app = app_with(&fake, Settings::default());
+    send(&mut app, UserSetBrightness(0.7));
+    settle_at(&mut app, &fake, raw(0.7));
+    let saved = app.resource::<Seen>().saved.len();
+    send(&mut app, SetDimmed(true));
+    settle_at(&mut app, &fake, raw(0.7 * 0.6));
+    assert_eq!(
+        fake.raw(BL),
+        raw(0.7 * 0.6),
+        "the level times the dim ratio"
+    );
+    let p = last_published(&app);
+    assert!(p.dimmed && p.brightness == 0.7, "{p:?}");
+    send(&mut app, SetDimmed(false));
+    settle_at(&mut app, &fake, raw(0.7));
+    assert_eq!(fake.raw(BL), raw(0.7), "back to the level");
+    assert!(!last_published(&app).dimmed);
+    assert_eq!(app.resource::<Seen>().saved.len(), saved, "nothing saved");
+}
+
+#[test]
+fn dimming_never_goes_below_the_minimum() {
+    let fake = fake(128, None);
+    let mut app = app_with(&fake, Settings::default());
+    send(&mut app, UserSetBrightness(0.06));
+    settle_at(&mut app, &fake, raw(0.06));
+    send(&mut app, SetDimmed(true));
+    settle_at(&mut app, &fake, raw(0.05));
+    assert_eq!(
+        fake.raw(BL),
+        raw(0.05),
+        "0.06 times 0.6 is under the minimum"
+    );
+}
+
+#[test]
+fn with_the_panel_off_it_goes_straight_to_the_level() {
+    let fake = fake(128, None);
+    let mut app = app_with(&fake, Settings::default());
+    send(&mut app, UserSetBrightness(0.7));
+    settle_at(&mut app, &fake, raw(0.7));
+    send(&mut app, SetDimmed(true));
+    settle_at(&mut app, &fake, raw(0.7 * 0.6));
+    // The screen goes off, and with it the dim: nobody sees a fade.
+    fake.set_bl_power(BL, 4);
+    send(&mut app, SetDimmed(false));
+    assert_eq!(fake.raw(BL), raw(0.7), "at once, no frames");
+    fake.set_bl_power(BL, 0);
+    send(&mut app, UserSetBrightness(0.3));
+    assert_ne!(fake.raw(BL), raw(0.3), "on, it fades");
+    settle_at(&mut app, &fake, raw(0.3));
 }
 
 #[test]

@@ -44,6 +44,14 @@ max = 1.0
 label = "Minimum"
 description = "The lowest perceived brightness any setting reaches."
 
+[keys.screen.dim_ratio]
+type = "float"
+default = 0.6
+min = 0.0
+max = 1.0
+label = "Dimmed"
+description = "While dimmed (before the screen goes off for being idle), the level times this, in perceived brightness, never below the minimum. 0.6 is about a third of the light."
+
 [keys.screen.gamma]
 type = "float"
 default = 2.2

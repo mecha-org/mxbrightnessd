@@ -136,7 +136,7 @@ fn every_key_is_read() {
     let dir = TempDir::new().unwrap();
     write_user(
         &dir,
-        "[screen]\nauto = false\noffset = -0.2\nmanual = 0.7\nminimum = 0.02\ngamma = 2.5\n\
+        "[screen]\nauto = false\noffset = -0.2\nmanual = 0.7\nminimum = 0.02\ndim_ratio = 0.4\ngamma = 2.5\n\
          [curve]\nlux = [1.0, 100.0]\nlevel = [0.2, 0.9]\n\
          [device]\nbacklight = \"panel\"\nsensor = \"opt3001\"\n",
     );
@@ -146,6 +146,7 @@ fn every_key_is_read() {
         offset: -0.2,
         manual: 0.7,
         minimum: 0.02,
+        dim_ratio: 0.4,
         gamma: 2.5,
         curve: Curve::new(vec![(1.0, 0.2), (100.0, 0.9)]).unwrap(),
         backlight: Some("panel".into()),
