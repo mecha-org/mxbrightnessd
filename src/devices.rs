@@ -69,6 +69,12 @@ impl Backlight {
     pub fn write_raw(&self, raw: u32) -> io::Result<()> {
         fs::write(self.dir.join("brightness"), raw.to_string())
     }
+
+    /// The panel is powered off (`bl_power` other than unblanked, 0), as
+    /// when the compositor turned the screen off. Without `bl_power`, on.
+    pub fn is_off(&self) -> bool {
+        read_u32(&self.dir.join("bl_power")).is_ok_and(|p| p != 0)
+    }
 }
 
 /// Preference of a backlight `type`: lower is better.

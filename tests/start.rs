@@ -5,7 +5,6 @@ use app::prelude::*;
 use fake_sys::FakeSys;
 use mxbrightnessd::core::Timing;
 use mxbrightnessd::events::{Published, Settings, SettingsLoaded};
-use mxbrightnessd::service::ExitStatus;
 use mxbrightnessd::start::StartModule;
 use ring::prelude::*;
 
@@ -20,7 +19,6 @@ fn note(app: &mut App, e: &Published) {
 fn app_with(fake: &FakeSys) -> App {
     let mut app = App::new();
     app.add_module(RingModule::default())
-        .init_resource::<ExitStatus>()
         .init_resource::<Seen>()
         .system(note)
         .add_module(StartModule {
@@ -73,8 +71,9 @@ fn the_backlight_named_in_the_settings_is_used() {
         ..Settings::default()
     };
     load(&mut app, settings);
-    assert!(
-        app.resource::<ExitStatus>().failed(),
+    assert_eq!(
+        app.resource::<Ring>().stopped(),
+        Some(Stop::Failure),
         "no backlight by that name"
     );
     let settings = Settings {
@@ -83,7 +82,7 @@ fn the_backlight_named_in_the_settings_is_used() {
     };
     let mut app = app_with(&fake);
     load(&mut app, settings);
-    assert!(!app.resource::<ExitStatus>().failed());
+    assert_eq!(app.resource::<Ring>().stopped(), None);
     assert_eq!(app.resource::<Seen>().0.len(), 1);
 }
 
@@ -92,7 +91,6 @@ fn no_backlight_fails_and_stops() {
     let fake = FakeSys::new();
     let mut app = app_with(&fake);
     load(&mut app, Settings::default());
-    assert!(app.resource::<ExitStatus>().failed());
-    assert!(app.resource::<Ring>().is_stopped());
+    assert_eq!(app.resource::<Ring>().stopped(), Some(Stop::Failure));
     assert!(app.resource::<Seen>().0.is_empty());
 }

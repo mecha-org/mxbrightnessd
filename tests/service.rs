@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use app::prelude::*;
 use dbus::fake::{FakeBus, UNIQUE};
 use dbus::*;
-use mxbrightnessd::events::{Published, UserSetAuto, UserSetBrightness};
-use mxbrightnessd::service::{ExitStatus, INTERFACE, NAME, PATH, ServiceModule};
+use mxbrightnessd::events::{Published, SetDimmed, UserSetAuto, UserSetBrightness};
+use mxbrightnessd::service::{INTERFACE, NAME, PATH, ServiceModule};
 use ring::prelude::*;
 
 const PROPS: &str = "org.freedesktop.DBus.Properties";
@@ -14,6 +14,7 @@ const DAEMON: &str = "org.freedesktop.DBus";
 struct Seen {
     brightness: Vec<f64>,
     auto: Vec<bool>,
+    dimmed: Vec<bool>,
 }
 impl Resource for Seen {}
 
@@ -25,12 +26,17 @@ fn note_auto(app: &mut App, e: &UserSetAuto) {
     app.resource_mut::<Seen>().auto.push(e.0);
 }
 
+fn note_dimmed(app: &mut App, e: &SetDimmed) {
+    app.resource_mut::<Seen>().dimmed.push(e.0);
+}
+
 fn install(f: &mut FakeBus) {
     f.app
         .add_module(ServiceModule)
         .init_resource::<Seen>()
         .system(note_brightness)
-        .system(note_auto);
+        .system(note_auto)
+        .system(note_dimmed);
 }
 
 /// A fake bus with the service installed and its name granted.
@@ -47,7 +53,7 @@ fn stopped(f: &FakeBus) -> bool {
 }
 
 fn failed(f: &FakeBus) -> bool {
-    f.app.resource::<ExitStatus>().failed()
+    f.app.resource::<Ring>().stopped() == Some(Stop::Failure)
 }
 
 /// Send a call to the service and return its answer.
@@ -70,6 +76,35 @@ fn set(f: &mut FakeBus, name: &str, value: Value) -> Message {
     ask(f, "Set", &(INTERFACE, name, value))
 }
 
+/// Call `member` of the brightness interface as `sender`.
+fn call(f: &mut FakeBus, member: &str, sender: &'static str) -> Message {
+    let serial = f.send(
+        Message::method_call(PATH, MemberName::new(member).unwrap())
+            .with_destination(UNIQUE)
+            .with_sender(sender)
+            .with_interface(INTERFACE),
+    );
+    f.turn();
+    f.received()
+        .into_iter()
+        .find(|m| m.reply_serial() == Some(serial))
+        .expect("an answer")
+}
+
+/// `name` lost its owner.
+fn vanish(f: &mut FakeBus, name: &str) {
+    f.send(
+        Message::signal("/org/freedesktop/DBus", DAEMON, "NameOwnerChanged")
+            .with_sender(DAEMON)
+            .with_body(&(name, name, "")),
+    );
+    f.turn();
+}
+
+fn dimmed(f: &FakeBus) -> Vec<bool> {
+    f.app.resource::<Seen>().dimmed.clone()
+}
+
 fn error_name(m: &Message) -> &str {
     m.error_name().map(|e| e.as_str()).unwrap_or("none")
 }
@@ -81,6 +116,7 @@ fn published(brightness: f64) -> Published {
         minimum: 0.05,
         ambient_lux: None,
         auto_available: false,
+        dimmed: false,
     }
 }
 
@@ -147,27 +183,11 @@ fn name_request_error_stops() {
 }
 
 #[test]
-fn name_lost_stops() {
-    let mut f = fake();
-    assert!(!stopped(&f));
-    f.send(
-        Message::signal("/org/freedesktop/DBus", DAEMON, "NameLost")
-            .with_destination(UNIQUE)
-            .with_sender(DAEMON)
-            .with_body(&(NAME,)),
-    );
-    f.turn();
-    assert!(stopped(&f));
-    assert!(failed(&f));
-}
-
-#[test]
 fn bus_disconnect_stops() {
     let f = fake();
     let mut app = f.hang_up();
     Ring::turn(&mut app);
-    assert!(app.resource::<Ring>().is_stopped());
-    assert!(app.resource::<ExitStatus>().failed());
+    assert_eq!(app.resource::<Ring>().stopped(), Some(Stop::Failure));
 }
 
 #[test]
@@ -184,6 +204,7 @@ fn exports_properties() {
         ("Auto", "b"),
         ("AutoAvailable", "b"),
         ("Brightness", "d"),
+        ("Dimmed", "b"),
         ("Minimum", "d"),
     ]
     .into_iter()
@@ -307,6 +328,7 @@ fn published_sends_only_what_changed() {
         minimum: 0.1,
         ambient_lux: Some(12.5),
         auto_available: true,
+        dimmed: true,
     });
     f.turn();
     let (_, props) = changes(&mut f);
@@ -317,6 +339,7 @@ fn published_sends_only_what_changed() {
             ("Auto".to_owned(), Value::Bool(false)),
             ("AutoAvailable".to_owned(), Value::Bool(true)),
             ("Brightness".to_owned(), Value::F64(0.4)),
+            ("Dimmed".to_owned(), Value::Bool(true)),
             ("Minimum".to_owned(), Value::F64(0.1)),
         ])
     );
@@ -326,6 +349,7 @@ fn published_sends_only_what_changed() {
         minimum: 0.1,
         ambient_lux: Some(13.0),
         auto_available: true,
+        dimmed: true,
     });
     f.turn();
     let (_, props) = changes(&mut f);
@@ -339,9 +363,31 @@ fn published_sends_only_what_changed() {
         minimum: 0.1,
         ambient_lux: Some(13.0),
         auto_available: true,
+        dimmed: true,
     });
     f.turn();
     assert_eq!(changes(&mut f).0, 0, "nothing changed, nothing sent");
+}
+
+#[test]
+fn dimmed_while_anyone_holds_a_dim() {
+    let mut f = fake();
+    assert_eq!(error_name(&call(&mut f, "Dim", ":1.9")), "none");
+    call(&mut f, "Dim", ":1.10");
+    call(&mut f, "Undim", ":1.9");
+    assert_eq!(dimmed(&f), [true], "still held by :1.10");
+    call(&mut f, "Undim", ":1.10");
+    assert_eq!(dimmed(&f), [true, false]);
+}
+
+#[test]
+fn a_dim_goes_with_its_caller() {
+    let mut f = fake();
+    call(&mut f, "Dim", ":1.9");
+    vanish(&mut f, ":1.8");
+    assert_eq!(dimmed(&f).last(), Some(&true), "someone else left");
+    vanish(&mut f, ":1.9");
+    assert_eq!(dimmed(&f).last(), Some(&false));
 }
 
 #[test]

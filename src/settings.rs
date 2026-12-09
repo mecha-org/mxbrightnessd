@@ -17,18 +17,20 @@
 use std::time::{Duration, Instant};
 
 use app::prelude::*;
+use config::mxconfig::{Diagnostic, Edit, Event, Value};
 use config::prelude::*;
-use mxconfig::{Diagnostic, Edit, Event, Value};
 use ring::prelude::*;
 
 use crate::events::{SaveState, Settings, SettingsApplied, SettingsLoaded};
 use crate::model::Curve;
 
 mod schema {
+    use config::mxconfig;
+
     mxconfig::client!("schema/org.mechanix.brightness.toml");
 }
 
-use schema::Brightness;
+use schema::BrightnessSettings;
 
 /// The keys a save writes, in one write.
 const AUTO: &str = "screen.auto";
@@ -59,7 +61,7 @@ fn floats(values: &[Value]) -> Option<Vec<f64>> {
 }
 
 /// The curve from `curve.lux` and `curve.level`, else the default one.
-fn curve(config: &Brightness) -> Curve {
+fn curve(config: &BrightnessSettings) -> Curve {
     let curve = config.curve();
     let built = match (floats(&curve.lux()), floats(&curve.level())) {
         (Some(lux), Some(level)) if lux.len() == level.len() => {
@@ -79,7 +81,7 @@ fn curve(config: &Brightness) -> Curve {
 }
 
 /// The settings `config` holds now.
-fn read(config: &Brightness) -> Settings {
+fn read(config: &BrightnessSettings) -> Settings {
     let d = Settings::default();
     let screen = config.screen();
     let device = config.device();
@@ -88,6 +90,7 @@ fn read(config: &Brightness) -> Settings {
         offset: finite(OFFSET, screen.offset(), d.offset),
         manual: finite(MANUAL, screen.manual(), d.manual),
         minimum: finite("screen.minimum", screen.minimum(), d.minimum),
+        dim_ratio: finite("screen.dim_ratio", screen.dim_ratio(), d.dim_ratio),
         gamma: finite("screen.gamma", screen.gamma(), d.gamma),
         curve: curve(config),
         backlight: device.backlight(),
@@ -105,7 +108,7 @@ pub struct SettingsModule {
 struct Follow {
     /// `None` until the namespace opens, and if it fails to: nothing is
     /// followed or saved then.
-    config: Option<Brightness>,
+    config: Option<BrightnessSettings>,
     save_delay: Duration,
     /// What the core holds, as far as this module knows: the last
     /// settings applied, with the levels of the last [`SaveState`].
@@ -122,7 +125,7 @@ impl Module for SettingsModule {
     ///
     /// If `RingModule` or `ConfigModule` is not installed.
     fn install(self, app: &mut App) {
-        app.resource_mut::<Config>().request::<Brightness>();
+        app.resource_mut::<Config>().request::<BrightnessSettings>();
         app.insert_resource(Follow {
             config: None,
             save_delay: self.save_delay,
@@ -134,7 +137,7 @@ impl Module for SettingsModule {
     }
 }
 
-fn on_config(app: &mut App, ConfigEvent(event): &ConfigEvent<Brightness>) {
+fn on_config(app: &mut App, ConfigEvent(event): &ConfigEvent<BrightnessSettings>) {
     match event {
         Event::Opened(config) => {
             let settings = read(config);

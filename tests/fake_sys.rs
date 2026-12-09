@@ -73,6 +73,15 @@ impl FakeSys {
         .unwrap();
     }
 
+    /// Sets backlight `name`'s `bl_power`: 0 on, 4 off.
+    pub fn set_bl_power(&self, name: &str, power: u32) {
+        fs::write(
+            self.backlight_dir(name).join("bl_power"),
+            format!("{power}\n"),
+        )
+        .unwrap();
+    }
+
     /// Current `brightness` of backlight `name`.
     pub fn raw(&self, name: &str) -> u32 {
         fs::read_to_string(self.backlight_dir(name).join("brightness"))

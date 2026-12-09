@@ -2,8 +2,13 @@
 //! applies the user's offset, manual level and minimum, and fades the
 //! backlight toward the target.
 //!
-//! Inputs are [`LuxRead`], [`UserSetBrightness`], [`UserSetAuto`] and
-//! [`SettingsApplied`]; outputs are [`ReadLux`], [`SetRange`],
+//! While dimmed ([`SetDimmed`]), the backlight goes to the target times the
+//! dim ratio, never below the minimum; the target, what is published as
+//! the brightness and saved, carries on as ever, and the backlight goes
+//! back to it after.
+//!
+//! Inputs are [`LuxRead`], [`UserSetBrightness`], [`UserSetAuto`],
+//! [`SetDimmed`] and [`SettingsApplied`]; outputs are [`ReadLux`], [`SetRange`],
 //! [`Published`] and [`SaveState`], plus writes to the backlight. Two
 //! ring timers drive it: the poll timer (asks for a reading while auto
 //! mode has a sensor) and the frame timer (steps the fade while it is
@@ -16,8 +21,8 @@ use ring::prelude::*;
 
 use crate::devices::Backlight;
 use crate::events::{
-    LuxRead, Published, ReadLux, SaveState, SetRange, Settings, SettingsApplied, UserSetAuto,
-    UserSetBrightness,
+    LuxRead, Published, ReadLux, SaveState, SetDimmed, SetRange, Settings, SettingsApplied,
+    UserSetAuto, UserSetBrightness,
 };
 use crate::fade::{Fade, Motion};
 use crate::model::{Curve, Levels, from_raw, to_raw};
@@ -66,7 +71,7 @@ pub struct CoreModule {
 
 impl Module for CoreModule {
     fn install(self, app: &mut App) {
-        let (mut levels, gamma) = sanitize(&self.settings);
+        let (mut levels, gamma, dim_ratio) = sanitize(&self.settings);
         let max = self.backlight.max;
         let start_raw = self.backlight.read_raw().ok();
         let start = start_raw.map_or(levels.manual, |raw| from_raw(raw, gamma, max));
@@ -85,6 +90,8 @@ impl Module for CoreModule {
             levels,
             fade: Fade::new(start),
             target: start,
+            dimmed: false,
+            dim_ratio,
             following: None,
             smoother: Smoother::new(self.timing.rise, self.timing.fall),
             ranger: Ranger::new(Range::Sensitive),
@@ -105,6 +112,7 @@ impl Module for CoreModule {
             .system(on_lux)
             .system(on_user_brightness)
             .system(on_user_auto)
+            .system(on_dimmed)
             .system(on_settings);
         begin(app);
     }
@@ -118,8 +126,11 @@ struct Core {
     gamma: f64,
     levels: Levels,
     fade: Fade,
-    /// Where the fade is heading; what `Published.brightness` reports.
+    /// The level; what `Published.brightness` reports. The fade heads for
+    /// it, or for it times `dim_ratio` while dimmed (see [`Core::shown`]).
     target: f64,
+    dimmed: bool,
+    dim_ratio: f64,
     /// Following a change in light past the dead band (`Some(true)`
     /// upward, `Some(false)` downward): every reading retargets to the
     /// smoothed level until that maps to the same raw value as the
@@ -143,9 +154,10 @@ struct Core {
 }
 impl Resource for Core {}
 
-/// Settings made safe to use: minimum in `[0, 1]`, gamma in `[1, 4]`,
-/// offset in `[-1, 1]`, manual in `[0, 1]`; NaN becomes the default.
-fn sanitize(s: &Settings) -> (Levels, f64) {
+/// Settings made safe to use: minimum, manual and the dim ratio in
+/// `[0, 1]`, gamma in `[1, 4]`, offset in `[-1, 1]`; NaN becomes the
+/// default. Returns the levels, the gamma and the dim ratio.
+fn sanitize(s: &Settings) -> (Levels, f64, f64) {
     let d = Settings::default();
     let fix = |v: f64, default: f64, lo: f64, hi: f64| {
         if v.is_nan() { default } else { v.clamp(lo, hi) }
@@ -156,7 +168,11 @@ fn sanitize(s: &Settings) -> (Levels, f64) {
         manual: fix(s.manual, d.manual, 0.0, 1.0),
         minimum: fix(s.minimum, d.minimum, 0.0, 1.0),
     };
-    (levels, fix(s.gamma, d.gamma, 1.0, 4.0))
+    (
+        levels,
+        fix(s.gamma, d.gamma, 1.0, 4.0),
+        fix(s.dim_ratio, d.dim_ratio, 0.0, 1.0),
+    )
 }
 
 impl Core {
@@ -196,11 +212,51 @@ impl Core {
         to_raw(p, self.gamma, self.backlight.max)
     }
 
+    /// Where the backlight goes for level `target`: dimmed, a share of it,
+    /// never below the minimum nor above the level.
+    fn shown(&self, target: f64) -> f64 {
+        if self.dimmed {
+            (target * self.dim_ratio)
+                .max(self.levels.minimum)
+                .min(target)
+        } else {
+            target
+        }
+    }
+
+    /// Head for `target`: a fade, or with the panel off, where nobody sees
+    /// it, straight there.
     fn retarget(&mut self, ring: &mut Ring, target: f64, motion: Motion) {
         self.target = target;
-        self.fade.retarget(target, motion);
+        let shown = self.shown(target);
+        if self.backlight.is_off() {
+            self.fade = Fade::new(shown);
+            self.write(shown);
+            return;
+        }
+        self.fade.retarget(shown, motion);
         if !self.fade.done() {
             self.arm_frame(ring);
+        }
+    }
+
+    /// Write level `p` to the backlight, unless it is there already.
+    fn write(&mut self, p: f64) {
+        let raw = self.raw(p);
+        if self.last_raw == Some(raw) {
+            return;
+        }
+        match self.backlight.write_raw(raw) {
+            Ok(()) => {
+                self.last_raw = Some(raw);
+                self.write_failing = false;
+            }
+            Err(err) => {
+                if !self.write_failing {
+                    eprintln!("mxbrightnessd: backlight {}: {err}", self.backlight.name);
+                    self.write_failing = true;
+                }
+            }
         }
     }
 
@@ -239,6 +295,7 @@ impl Core {
             minimum: self.levels.minimum,
             ambient_lux: self.shown_lux(),
             auto_available: self.sensor_available,
+            dimmed: self.dimmed,
         }
     }
 
@@ -319,21 +376,7 @@ fn on_io(app: &mut App, e: &IoEvent) {
         let dt = now - core.last_step;
         core.last_step = now;
         let p = core.fade.step(dt);
-        let raw = core.raw(p);
-        if core.last_raw != Some(raw) {
-            match core.backlight.write_raw(raw) {
-                Ok(()) => {
-                    core.last_raw = Some(raw);
-                    core.write_failing = false;
-                }
-                Err(err) => {
-                    if !core.write_failing {
-                        eprintln!("mxbrightnessd: backlight {}: {err}", core.backlight.name);
-                        core.write_failing = true;
-                    }
-                }
-            }
-        }
+        core.write(p);
         if !core.fade.done() {
             core.arm_frame(&mut ring);
         }
@@ -420,12 +463,27 @@ fn on_user_auto(app: &mut App, e: &UserSetAuto) {
     app.signal(save);
 }
 
+/// Dim or stop, quickly as a slider moves: the level stays.
+fn on_dimmed(app: &mut App, e: &SetDimmed) {
+    {
+        let (mut core, mut ring) = app.query::<(ResMut<Core>, ResMut<Ring>)>();
+        if core.dimmed == e.0 {
+            return;
+        }
+        core.dimmed = e.0;
+        let target = core.target;
+        core.retarget(&mut ring, target, Motion::User);
+    }
+    publish(app);
+}
+
 fn on_settings(app: &mut App, e: &SettingsApplied) {
     let read = {
         let (mut core, mut ring) = app.query::<(ResMut<Core>, ResMut<Ring>)>();
-        let (levels, gamma) = sanitize(&e.0);
+        let (levels, gamma, dim_ratio) = sanitize(&e.0);
         core.levels = levels;
         core.gamma = gamma;
+        core.dim_ratio = dim_ratio;
         core.curve = e.0.curve.clone();
         let read = core.update_poll(&mut ring);
         let target = core.compute_target();
