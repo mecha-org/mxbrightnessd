@@ -64,6 +64,7 @@ impl Module for SensorModule {
 }
 
 /// The main end of the socketpair and the one `recvmsg` armed on it.
+#[derive(Resource)]
 struct SensorLink {
     stream: UnixStream,
     sensor: LightSensor,
@@ -73,7 +74,6 @@ struct SensorLink {
     /// The thread is gone: its end closed or a request failed to send.
     closed: bool,
 }
-impl Resource for SensorLink {}
 
 fn arm(ring: &mut Ring, stream: &UnixStream) -> Token {
     ring.recvmsg(stream.as_fd(), Vec::with_capacity(REPLY_LEN), 0)

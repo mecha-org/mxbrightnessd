@@ -10,13 +10,12 @@ use ring::prelude::*;
 const PROPS: &str = "org.freedesktop.DBus.Properties";
 const DAEMON: &str = "org.freedesktop.DBus";
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen {
     brightness: Vec<f64>,
     auto: Vec<bool>,
     dimmed: Vec<bool>,
 }
-impl Resource for Seen {}
 
 fn note_brightness(app: &mut App, e: &UserSetBrightness) {
     app.resource_mut::<Seen>().brightness.push(e.0);

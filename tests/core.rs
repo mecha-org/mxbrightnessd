@@ -35,12 +35,11 @@ fn timing() -> Timing {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen {
     published: Vec<Published>,
     saved: Vec<SaveState>,
 }
-impl Resource for Seen {}
 
 fn note_published(app: &mut App, e: &Published) {
     app.resource_mut::<Seen>().published.push(e.clone());

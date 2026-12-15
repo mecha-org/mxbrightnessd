@@ -105,6 +105,7 @@ pub struct SettingsModule {
     pub save_delay: Duration,
 }
 
+#[derive(Resource)]
 struct Follow {
     /// `None` until the namespace opens, and if it fails to: nothing is
     /// followed or saved then.
@@ -118,7 +119,6 @@ struct Follow {
     /// The save timer in flight.
     timer: Option<Token>,
 }
-impl Resource for Follow {}
 
 impl Module for SettingsModule {
     /// # Panics
