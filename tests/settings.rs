@@ -115,8 +115,8 @@ fn state(manual: f64, offset: f64) -> SaveState {
     }
 }
 
-fn applied(app: &App) -> &[Settings] {
-    &app.resource::<Seen>().applied
+fn seen(app: &App) -> ResourceRef<'_, Seen> {
+    app.resource::<Seen>()
 }
 
 fn inode(path: &Path) -> Option<u64> {
@@ -216,7 +216,7 @@ fn drag_saves_once() {
     assert_eq!(float(&file, "screen", "offset"), -0.1);
     assert_eq!(file["screen"]["auto"].as_bool(), Some(false));
     assert!(
-        applied(&app).is_empty(),
+        seen(&app).applied.is_empty(),
         "our own write is not applied back"
     );
     assert_eq!(loaded(&dir).manual, 0.3 + 0.01 * 19.0);
@@ -235,7 +235,10 @@ fn drag_after_save() {
     assert_eq!(float(&read_user(&dir), "screen", "manual"), 0.4);
     run_for(&mut app, Duration::from_millis(200));
     assert_eq!(float(&read_user(&dir), "screen", "manual"), 0.8);
-    assert!(applied(&app).is_empty(), "the echo of 0.4 is not applied");
+    assert!(
+        seen(&app).applied.is_empty(),
+        "the echo of 0.4 is not applied"
+    );
 }
 
 #[test]
@@ -245,9 +248,9 @@ fn file_edit_applies_live() {
     run_for(&mut app, Duration::from_millis(5));
     write_user(&dir, "[screen]\nminimum = 0.2\n");
     run_until(&mut app, Duration::from_secs(2), |app| {
-        !applied(app).is_empty()
+        !seen(app).applied.is_empty()
     });
-    let got = applied(&app).last().unwrap().clone();
+    let got = seen(&app).applied.last().unwrap().clone();
     assert_eq!(
         got,
         Settings {
@@ -264,16 +267,20 @@ fn file_edit_while_saving_keeps_the_pending_state() {
     send(&mut app, state(0.6, 0.1));
     write_user(&dir, "[screen]\nminimum = 0.2\nmanual = 0.9\n");
     run_until(&mut app, Duration::from_secs(2), |app| {
-        !applied(app).is_empty()
+        !seen(app).applied.is_empty()
     });
-    let got = applied(&app)[0].clone();
+    let got = seen(&app).applied[0].clone();
     assert_eq!(got.minimum, 0.2);
     assert_eq!((got.auto, got.offset, got.manual), (false, 0.1, 0.6));
     run_for(&mut app, Duration::from_millis(200));
     let file = read_user(&dir);
     assert_eq!(float(&file, "screen", "manual"), 0.6);
     assert_eq!(float(&file, "screen", "minimum"), 0.2);
-    assert_eq!(applied(&app).len(), 1, "the save's echo is not applied");
+    assert_eq!(
+        seen(&app).applied.len(),
+        1,
+        "the save's echo is not applied"
+    );
 }
 
 #[test]
@@ -298,9 +305,9 @@ fn saved_levels_survive_an_unrelated_edit() {
         .insert("minimum".into(), 0.2.into());
     fs::write(user_file(&dir), file.to_string()).unwrap();
     run_until(&mut app, Duration::from_secs(2), |app| {
-        !applied(app).is_empty()
+        !seen(app).applied.is_empty()
     });
-    let got = applied(&app).last().unwrap().clone();
+    let got = seen(&app).applied.last().unwrap().clone();
     assert_eq!(got.minimum, 0.2);
     assert_eq!(got.manual, 0.83, "{got:?}");
 }
