@@ -16,9 +16,8 @@ const DEADLINE: Duration = Duration::from_secs(2);
 /// How long to watch for a reading that must not come.
 const QUIET: Duration = Duration::from_millis(100);
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen(Vec<LuxRead>);
-impl Resource for Seen {}
 
 fn note(app: &mut App, e: &LuxRead) {
     app.resource_mut::<Seen>().0.push(e.clone());

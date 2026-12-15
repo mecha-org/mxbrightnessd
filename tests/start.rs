@@ -8,9 +8,8 @@ use mxbrightnessd::events::{Published, Settings, SettingsLoaded};
 use mxbrightnessd::start::StartModule;
 use ring::prelude::*;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen(Vec<Published>);
-impl Resource for Seen {}
 
 fn note(app: &mut App, e: &Published) {
     app.resource_mut::<Seen>().0.push(e.clone());

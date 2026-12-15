@@ -21,11 +21,11 @@ pub struct StartModule {
     pub timing: Timing,
 }
 
+#[derive(Resource)]
 struct Start {
     root: PathBuf,
     timing: Timing,
 }
-impl Resource for Start {}
 
 impl Module for StartModule {
     fn install(self, app: &mut App) {

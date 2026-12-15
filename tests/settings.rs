@@ -47,12 +47,11 @@ fn float(table: &Table, group: &str, key: &str) -> f64 {
     table[group][key].as_float().unwrap()
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen {
     loaded: Option<SettingsLoaded>,
     applied: Vec<Settings>,
 }
-impl Resource for Seen {}
 
 fn note_loaded(app: &mut App, e: &SettingsLoaded) {
     app.resource_mut::<Seen>().loaded = Some(e.clone());

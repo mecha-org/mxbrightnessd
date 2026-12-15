@@ -30,6 +30,7 @@ const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 /// with the session bus.
 pub struct ServiceModule;
 
+#[derive(Resource)]
 struct Service {
     export: ExportId,
     /// Asking for the name.
@@ -38,7 +39,6 @@ struct Service {
     /// nothing wakes the daemon for other names.
     dimmers: Vec<(String, OwnerWatch)>,
 }
-impl Resource for Service {}
 
 impl Module for ServiceModule {
     fn install(self, app: &mut App) {

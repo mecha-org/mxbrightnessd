@@ -118,6 +118,7 @@ impl Module for CoreModule {
     }
 }
 
+#[derive(Resource)]
 struct Core {
     backlight: Backlight,
     sensor_available: bool,
@@ -152,7 +153,6 @@ struct Core {
     cancelled: Vec<Token>,
     published: Option<Published>,
 }
-impl Resource for Core {}
 
 /// Settings made safe to use: minimum, manual and the dim ratio in
 /// `[0, 1]`, gamma in `[1, 4]`, offset in `[-1, 1]`; NaN becomes the
